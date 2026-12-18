@@ -26,7 +26,7 @@ import { SOUNDS, renderSound } from './js/sound.js';
 import { emptyStats, loadStats, recordGame, RECENT } from './js/stats.js';
 import { createShow, advance, isOver } from './js/celebrate.js';
 import { newCode, cleanCode, linkPair } from './js/net.js';
-import { createHost, createGuest, seatView, cleanMove, keepOrder, sameState, deniedText, HIDDEN, MAX_PLAYERS } from './js/wifi.js';
+import { createHost, createGuest, seatView, cleanMove, keepOrder, sameState, deniedText, scramble, backupOf, restoreGame, HIDDEN, MAX_PLAYERS } from './js/wifi.js';
 
 const results = [];
 const notes = [];
@@ -977,9 +977,9 @@ await testAsync('net: a link pair carries JSON both ways, and closing one end cl
 });
 
 // A host and guests over in-memory links. Each guest keeps what it hears.
-function wifiTable({ seats = null } = {}) {
+function wifiTable({ seats = null, quietMs } = {}) {
   const moves = [];
-  const host = createHost({ name: 'Hana', version: V, seats, onmove: (seat, move) => moves.push([seat, move]) });
+  const host = createHost({ name: 'Hana', version: V, seats, quietMs, onmove: (seat, move) => moves.push([seat, move]) });
   const guest = (name, token = name, version = V) => {
     const [link, end] = linkPair();
     host.attach(end);
@@ -998,7 +998,7 @@ await testAsync('wifi: the lobby fills to four, with every name its own, and the
   const bob = guest('Bob');
   await tick();
   equal(host.players().map(player => player.name), ['Hana', 'Ann', 'ann 2', 'Bob'], 'names');
-  equal(bob.last('lobby'), { t: 'lobby', seat: 3, players: host.players() }, 'what Bob hears');
+  equal(bob.last('lobby'), { t: 'lobby', seat: 3, host: 0, players: host.players() }, 'what Bob hears');
   equal(ann.last('lobby').seat, 1, 'Ann sits next to the host');
   const cy = guest('Cy');
   const old = guest('Dee', 'Dee', '1.0.0');
@@ -1219,6 +1219,96 @@ await testAsync('wifi: a saved game reopened keeps its seats, all away until the
   const stranger = guest('Ann', 'tab9', '0.1');
   await tick();
   equal([host.away(), stranger.last('denied').why], [[false, true, false], 'version'], 'Bob is back');
+});
+
+await testAsync('wifi: a game carried on from a guest\'s phone is hosted from its seat, and the old host comes back by name', async () => {
+  const seats = [{ name: 'Hana', token: null }, { name: 'Gus', token: null, me: true }, { name: 'Ann', token: null }];
+  const { host, guest } = wifiTable({ seats });
+  equal([host.seat, host.away()], [1, [true, false, true]], 'Gus hosts; Hana and Ann are away');
+  const hana = guest('Hana', 'tab9');
+  const gus = guest('Gus', 'tab8');
+  await tick();
+  equal([host.away(), gus.last('denied').why], [[false, false, true], 'started'], 'Hana takes her seat back; nobody takes the host\'s');
+  equal(host.saved(), [{ name: 'Hana', token: 'tab9' }, { name: 'Gus', token: null, me: true }, { name: 'Ann', token: null }], 'saved with the host\'s seat marked');
+  const game = newGame({ mode: 'net', players: seats }, seeded(5));
+  host.share(game);
+  await tick();
+  equal([hana.last('state').seat, hana.last('state').host], [0, 1], 'Hana is told who hosts');
+  const old = wifiTable({ seats: [{ name: 'Hana', token: null }, { name: 'Gus', token: 'tab8' }] });
+  equal([old.host.seat, old.host.away()], [0, [false, true]], 'a save from before the mark: hosted from the first seat');
+});
+
+await testAsync('wifi: a seat whose link has gone quiet can be taken back by name, a live one cannot', async () => {
+  const { host, guest } = wifiTable({ quietMs: 150 });
+  const ann = guest('Ann', 'tab1');
+  await tick();
+  host.begin();
+  const early = guest('Ann', 'a new tab');
+  await tick();
+  equal([early.last('denied')?.why, ann.link.open], ['started', true], 'refused while her old link is lively');
+  await tick(200);
+  const late = guest('ann', 'another tab');
+  await tick();
+  equal([late.last('denied'), ann.link.open, late.link.open, host.saved()[1]], [undefined, false, true, { name: 'Ann', token: 'another tab' }], 'taken back once it has gone quiet');
+});
+
+await testAsync('wifi: a phone coming back keeps dialling until the host answers, and asks again for a seat still held', async () => {
+  const game = newGame({ mode: 'net', players: [{ name: 'Hana' }, { name: 'Ann' }] }, seeded(8));
+  const host = createHost({ name: 'Hana', version: V, seats: [{ name: 'Hana', token: null }, { name: 'Ann', token: 'old tab' }], quietMs: 200, onmove: () => {}, onchange: () => host.share(game) });
+  const [held, end] = linkPair();
+  host.attach(end);
+  held.send({ t: 'hello', name: 'Ann', token: 'old tab', version: V });
+  await tick();
+  let calls = 0;
+  const { connect } = dialling(host);
+  const ann = createGuest({
+    name: 'Ann',
+    token: 'new tab',
+    version: V,
+    persist: true,
+    retryMs: 15,
+    connect: async () => {
+      calls++;
+      if (calls <= 2) throw new Error('No game has that code.');
+      return connect();
+    },
+  });
+  await ann.join();
+  equal([ann.connected, held.open, calls > 3, host.away()], [true, false, true, [false, false]], 'in, after failures and a refusal');
+
+  let tries = 0;
+  const waiting = createGuest({ name: 'Bob', token: 'b', version: V, persist: true, retryMs: 60000, connect: async () => { tries++; throw new Error('No game has that code.'); } });
+  waiting.join();
+  await tick();
+  waiting.nudge();
+  await tick();
+  equal(tries, 2, 'nudge dials at once');
+  waiting.stop();
+
+  const ended = createGuest({ name: 'Cy', token: 'c', version: V, persist: true, connect: dialling(createHost({ name: 'Hana', version: '1.0.0', onmove: () => {} })).connect });
+  let said = '';
+  await ended.join().catch(error => (said = error.message));
+  equal(said, deniedText({ why: 'version', version: '1.0.0' }, V), 'but another version stops it');
+});
+
+test('wifi: a guest\'s own view and its backup make the whole game again', () => {
+  const game = riggedGame('RETAINS', [{ name: 'Hana' }, { name: 'Ann' }, { name: 'Bob' }]);
+  game.mode = 'net';
+  play(game, game.turn, layFromRack(game, 'RAT', 'H8', false), valid);
+  game.net = { code: 'KQZT', seats: [] };
+  const backup = backupOf(game);
+  equal([scramble(scramble(backup)) === backup, backup.includes('racks'), JSON.parse(scramble(backup)).bag], [true, false, game.bag], 'scrambled, and back');
+  for (let seat = 0; seat < 3; seat++) {
+    const view = seatView(game, seat);
+    view.players[seat].rack.reverse(); // this phone's own order
+    const whole = restoreGame(view, backup, seat);
+    equal(whole.players.map((player, i) => (i === seat ? [...player.rack].reverse() : player.rack)), game.players.map(player => player.rack), `every rack, seen from ${seat}`);
+    equal(whole.players[seat].rack, view.players[seat].rack, 'its own order kept');
+    equal([whole.bag, whole.board, whole.moves, whole.turn, 'net' in whole], [game.bag, game.board, game.moves, game.turn, false], 'the bag and the rest');
+  }
+  const other = riggedGame('STONIER', [{ name: 'Hana' }, { name: 'Ann' }, { name: 'Bob' }]);
+  other.bag.pop();
+  equal([restoreGame(seatView(game, 1), backupOf(other), 1), restoreGame(seatView(game, 1), 'nonsense', 1)], [null, null], 'a backup that does not fit is refused');
 });
 
 // ---- Celebration (as in Cribbage) ---------------------------------------

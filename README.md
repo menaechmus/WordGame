@@ -38,8 +38,11 @@ Each person plays on their own phone, and one phone, the host's, keeps the game.
 - The host can add computer players in the lobby: **Add the computer** seats one at the level tapped (Easy, Medium, Hard or Guru), named after that level, and **×** takes it out again. They play from the host's phone, count towards the four players, and keep playing while the host looks at the menu. Statistics leave them out of "Between people".
 - The host's word list, Hints and Word check apply to everyone in that game. Sound is set on each phone.
 - Screens stay on during a Wi-Fi game, because a phone that goes to sleep drops out.
-- A phone that drops out (it slept, switched apps, reloaded, or lost the Wi-Fi) reconnects by itself and takes back its seat. While it is gone, its score is dimmed on the other phones. On its turn, the host's **Pass** passes for it, so the game need not wait.
-- If the host's page reloads, it reopens the same game under the same code, and the other phones come back by themselves.
+- A phone that drops out (it slept, switched apps, reloaded, or lost the Wi-Fi) reconnects by itself and takes back its seat. It keeps trying for as long as it takes, even if the host's phone is away too. While it is gone, its score is dimmed on the other phones. On its turn, the host's **Pass** passes for it, so the game need not wait.
+- If the host's page reloads, it reopens the same game under the same code, and the other phones come back by themselves. Nobody can move until the other phones can reach it again.
+- **Wi-Fi**, under the prompt on every phone, shows the game's four-letter code in big tiles, with **Share link** and who is in touch. Use it to bring a phone back in. The menu's **Back to the Wi-Fi game** button shows the code too.
+- After every move, every phone keeps a recovery copy of the game in its own storage. A phone that comes back in a new tab, or after the browser was closed, finds **Rejoin game ABCD** on the menu (in Wi-Fi mode). It goes straight back to its seat with its own tiles. A host's phone finds **Resume hosting game ABCD**. A copy is forgotten when the game ends, when the host ends it, or after three days.
+- If the host's phone is gone for good, a guest's phone can carry the game on. Tap **Wi-Fi**, then **Host the game from this phone**. The game goes on exactly where it was, under the same code, and the other phones find it by themselves. If the old host's phone comes back, it finds the code taken and joins as a player, with its own tiles. To make this possible, each phone's copy also holds the other racks and the bag. They are scrambled, but anyone who knows a browser's developer tools could dig them out.
 - When it becomes your turn, your phone chimes, and buzzes if it can.
 - At the end each phone records the game in its own **Statistics**. Everyone's result goes under "Between people". Records and totals count only the plays made on that phone. Only the host can start another game.
 - Up to four players, as in any game. A phone running an older copy of the game is asked to reload.
@@ -99,7 +102,7 @@ Before pushing a change, raise `VERSION` and `RELEASED` at the top of `js/ui.js`
 | `js/worker.js`, `js/thinker.js`, `js/answers.js` | The computer's thinking and the word lists, in a background worker; the page's side of it; and the answers both give |
 | `js/stats.js` | Lifetime statistics |
 | `js/net.js` | Connections between phones for a Wi-Fi game: a room under a four-letter code, and links that carry messages (through PeerJS, or between the tabs of one browser for testing) |
-| `js/wifi.js` | A Wi-Fi game between phones: seats, what each phone may see, and the messages between the host and the others |
+| `js/wifi.js` | A Wi-Fi game between phones: seats, what each phone may see, the messages between the host and the others, and the backup that lets a guest carry a game on |
 | `js/vendor/` | PeerJS, and its licence |
 | `js/input.js` | Tapping and dragging tiles, for mouse, touch and pen |
 | `js/animate.js` | The count of each play on the board |

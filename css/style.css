@@ -465,6 +465,13 @@ svg .line {
 #btn-sound[aria-pressed='false'] .on { display: none; }
 #btn-sound[aria-pressed='false'] { color: var(--muted); }
 
+/* The Wi-Fi game's code and who is in touch: amber while a phone is out of
+   touch. */
+#btn-game-code.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
 /* Narrow phones: smaller buttons and closer chips leave the scores room,
    even with four players. */
 @media (max-width: 419px) {
@@ -646,6 +653,14 @@ svg .line {
   display: flex;
   gap: 8px;
   margin-top: 3px;
+}
+
+.status-buttons .pill { white-space: nowrap; }
+
+/* The narrowest phones: four of them (with Wi-Fi) still fit on one line. */
+@media (max-width: 359px) {
+  .status-buttons { gap: 6px; }
+  .status-buttons .pill { padding-inline: 9px; }
 }
 
 .pill {
