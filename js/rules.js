@@ -42,6 +42,14 @@ function scoreWord(cells, fresh, tileAt) {
   return { text, cells, letters, sum, wordMult, score: sum * wordMult };
 }
 
+// Tiles a player laid to try a word, while waiting for their turn, after
+// the game has moved on: those still on that player's rack whose squares
+// are still empty. The others go back to the rack.
+export function keepLaid(board, rack, laid) {
+  const held = new Set(rack);
+  return laid.filter(tile => !board[tile.index] && held.has(tile.id));
+}
+
 // `placements` are the tiles laid this turn, as { index, id, letter }, where
 // `letter` is the one shown (for a blank, the letter chosen for it). `isWord`
 // checks a word in capitals; without it only the placement is judged.

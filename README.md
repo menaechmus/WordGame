@@ -10,6 +10,7 @@ It is a static page: plain HTML, CSS and JavaScript modules, with no build step.
 - Drag tiles along the rack to arrange them, or press **Shuffle**.
 - A blank asks which letter it should be. Tap it again on the board to change its mind.
 - The **Play** button shows what the tiles laid so far would score.
+- While the computer or another Wi-Fi player takes their turn, you can lay tiles to try a word: the prompt and the **Play** button show what it would score, and Word check marks words not in the list. Play waits for your turn. If their play takes any of your squares, those tiles go back to your rack; the rest stay down, scored again against the new board.
 - Each play is counted out on the board: every tile pops as its points are added, a tile on a 2L or 3L square jumps, a word on a 2W or 3W square jumps as a whole, and a play using all seven tiles sets the word bouncing. Tap anywhere to skip the count. Devices set to reduce motion skip it always.
 - **Swap** trades tiles with the bag, while it still holds seven. **Pass** ends the turn without a score.
 - Against the computer, Easy and Medium keep to everyday words and seldom take the best play. Hard knows every word in the list and plays one of its best scores. Guru also thinks about the tiles it keeps, and swaps when its rack is poor.

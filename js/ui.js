@@ -5,7 +5,7 @@
 import { TILES, VALUES, BLANK, isBlank, shuffle } from './tiles.js';
 import { SIZE, SQUARES, CENTER, PREMIUMS, row, col, squareName } from './board.js';
 import { isWord, WORD_LISTS, DEFAULT_LIST } from './dictionary.js';
-import { evaluatePlay } from './rules.js';
+import { evaluatePlay, keepLaid } from './rules.js';
 import { newGame, play, exchange, pass, arrange, canExchange, noteHint } from './game.js';
 import { openRoom, joinRoom, cleanCode, wake, CODE_LENGTH } from './net.js';
 import { createHost, createGuest, cleanName, keepOrder, sameState, deniedText, restoreGame, MAX_PLAYERS, NAME_LENGTH } from './wifi.js';
@@ -18,8 +18,8 @@ import { LEVELS, emptyStats, loadStats, recordGame } from './stats.js';
 
 // Shown in the About box. Bump both with every release: a browser still
 // running a cached copy of this file then shows the old number.
-const VERSION = '1.6.0';
-const RELEASED = '17 December 2026';
+const VERSION = '1.7.0';
+const RELEASED = '23 December 2026';
 
 const AI_DELAY = 800; // the computer takes at least this long over a move
 const CHEER_MS = 3500; // fireworks and confetti before the game-over box appears
@@ -218,6 +218,11 @@ const opening = () => isHost() && Boolean(session.held);
 const canAct = () =>
   game.phase === 'play' && !isAi(game.turn) && !covered() && !counting && (!wifiGame() || (game.turn === me && !sent && !linkDown() && !opening()));
 
+// Tiles can be laid on the board to try a word while waiting for a turn
+// (against the computer, or on Wi-Fi); only playing them waits for it. A
+// play sent to the host stays put until the host answers.
+const canLay = () => game.phase === 'play' && !isAi(viewer()) && !covered() && !counting && !sent;
+
 // Hints and Word check: in a Wi-Fi game the host's choice, for everyone;
 // otherwise the menu's.
 const rule = key => (wifiGame() && game.rules ? game.rules[key] : settings[key]);
@@ -328,7 +333,7 @@ function drawBoard(result) {
     cell.classList.toggle('pending', laid.has(index));
     cell.classList.toggle('last', !laid.has(index) && last.has(index));
     cell.classList.toggle('bad', bad.has(index));
-    const here = cursor?.index === index && canAct();
+    const here = cursor?.index === index && canLay();
     cell.classList.toggle('cursor', here);
     if (here) cell.dataset.dir = cursor.across ? 'across' : 'down';
   }
@@ -360,23 +365,37 @@ function promptText(result) {
   if (isHost() && !session.room && (opening() || game.turn !== me)) {
     return session.trouble ? [`${session.trouble} Trying again…`, true] : ['Opening the game to the other phones…', false];
   }
-  if (isAi(game.turn)) return [`${nameOf(game.turn)} is thinking…`, false];
+  if (isAi(game.turn)) return waiting(`${nameOf(game.turn)} is thinking…`, result);
   if (wifiGame()) {
     const turn = nameOf(game.turn);
     if (sent) return ['Sent. Waiting for the host…', false];
     if (passingFor()) return [`${turn}’s phone is out of touch. Wait for it, or press Pass to pass for ${turn}.`, true];
-    if (game.turn !== me) return [away[game.turn] ? `${turn}’s turn, but ${turn}’s phone is out of touch.` : `${turn}’s turn.`, false];
+    if (game.turn !== me) return waiting(away[game.turn] ? `${turn}’s turn, but ${turn}’s phone is out of touch.` : `${turn}’s turn.`, result);
   }
   if (notice) return [notice, true];
   if (!pending.length) {
     if (!game.board.some(Boolean)) return ['The first word must cover the centre star.', false];
     return [`${game.mode === 'local' ? `${nameOf(game.turn)}, your` : 'Your'} turn. Tap a tile and then a square, or drag it.`, false];
   }
+  return previewText(result);
+}
+
+// While another player moves, tiles laid to try a word say what they would
+// make, after whose turn it is.
+function waiting(text, result) {
+  if (!pending.length) return [text, false];
+  const [preview, warn] = previewText(result, ' would score ');
+  return [`${text} ${preview}`, warn];
+}
+
+// What the tiles laid so far would make: the words and their score, or why
+// they cannot be played.
+function previewText(result, scores = ' for ') {
   if (!result.words.length) return [result.error, true];
   if (!dict) return [wordsFailed ? 'The word list did not load. Check the connection and reload.' : 'Loading the word list…', wordsFailed];
   if (rule('lookup') && result.invalid.length) return [result.error, true];
   const bonus = result.bingo ? ', with 50 for using all seven' : '';
-  return [`${listText(result.words.map(word => word.text))} for ${result.score}${bonus}.`, false];
+  return [`${listText(result.words.map(word => word.text))}${scores}${result.score}${bonus}.`, false];
 }
 
 function drawButtons(result) {
@@ -392,7 +411,7 @@ function drawButtons(result) {
   const shuffler = $('btn-shuffle');
   shuffler.dataset.mode = recall ? 'recall' : 'shuffle';
   shuffler.querySelector('span').textContent = recall ? 'Recall' : 'Shuffle';
-  shuffler.disabled = recall ? !acting : over || covered() || isAi(viewer()) || rackTiles(viewer()).length < 2;
+  shuffler.disabled = recall ? !canLay() : over || covered() || isAi(viewer()) || rackTiles(viewer()).length < 2;
   $('btn-exchange').disabled = !acting || recall || !canExchange(game);
   $('btn-pass').disabled = passingFor() ? false : !acting || recall;
   $('btn-hint').hidden = !rule('hints');
@@ -628,13 +647,22 @@ function commit(action, append = false) {
 // sending it to the other phones, sounds, the count and the next turn.
 // `held` are the scores from before it.
 function settle(held, append = false) {
-  pending = [];
-  typed = [];
-  cursor = null;
-  selected = null;
+  // Tiles laid to try a word while another player moved stay where they
+  // are, unless that play took their squares: those go back to the rack. A
+  // play of this player's own leaves none (its tiles are on the board now),
+  // nor does a turn passing to someone else on a shared device.
+  const carryOn = game.phase === 'play' && game.mode !== 'local' && !game.events.some(event => event.player === viewer());
+  const tried = pending.length;
+  const rack = game.players[viewer()].rack;
+  pending = carryOn ? keepLaid(game.board, rack, pending) : [];
+  const returned = carryOn ? tried - pending.length : 0;
+  typed = typed.filter(index => pending.some(tile => tile.index === index));
+  if (!carryOn || (cursor && game.board[cursor.index])) cursor = null;
+  if (!carryOn || !rack.includes(selected)) selected = null;
   notice = '';
   resultsShown = true;
   messages = append ? [...messages, ...describe(game.events)] : describe(game.events);
+  if (returned > 0) messages.push(`${returned === 1 ? 'One of your tiles' : `${returned} of your tiles`} went back to your rack.`);
   if (wifiGame()) saveRecovery();
   else store(GAME_KEY, game.phase === 'over' ? null : game);
   if (game.phase === 'over') record();
@@ -648,7 +676,7 @@ function settle(held, append = false) {
 
   const played = game.events.find(event => event.type === 'play');
   // What this action says waits for the count, which tells the total itself.
-  const said = describe(game.events).length;
+  const said = describe(game.events).length + (returned > 0 ? 1 : 0);
   if (played && !reducedMotion()) counting = { held, text: played.result.words[0].text, skipped: false, said };
   if (!counting) celebrate(); // before the redraw that shows the end
   render();
@@ -1064,7 +1092,7 @@ const isFree = index => !game.board[index] && !pending.some(tile => tile.index =
 // and a tile from another square sends it to that square. Tiles played in
 // earlier turns stay where they are.
 function placeTile(id, index) {
-  if (!canAct() || game.board[index]) return;
+  if (!canLay() || game.board[index]) return;
   const moving = pending.find(tile => tile.id === id);
   if (moving?.index === index) return;
   const displaced = pending.find(tile => tile.index === index);
@@ -1177,7 +1205,7 @@ function act(move) {
 }
 
 function tapRack(id) {
-  if (!canAct()) return;
+  if (!canLay()) return;
   selected = selected === id ? null : id;
   notice = '';
   render();
@@ -1196,7 +1224,7 @@ function tapCell(index, pointerType = 'mouse') {
     toggleZoom(index);
     return;
   }
-  if (!canAct()) return;
+  if (!canLay()) return;
   const tile = pending.find(laid => laid.index === index);
   if (selected !== null && !game.board[index]) {
     placeTile(selected, index);
@@ -1241,7 +1269,7 @@ function showSquares(squares) {
 // over a tile laid this turn replaces it, and it goes back to the rack. The
 // cursor then moves on past any tiles already down.
 function typeLetter(letter, wantBlank) {
-  if (!cursor || !canAct() || game.board[cursor.index]) return;
+  if (!cursor || !canLay() || game.board[cursor.index]) return;
   const displaced = pending.find(tile => tile.index === cursor.index);
   if (displaced?.letter === letter && isBlank(displaced.id) === Boolean(wantBlank)) {
     moveCursorOn(); // the same letter typed again: nothing to change
@@ -1280,7 +1308,7 @@ function moveCursorOn() {
 // Backspace: takes back the last typed tile and puts the cursor there.
 function untype() {
   const index = typed.pop();
-  if (index === undefined || !canAct()) return;
+  if (index === undefined || !canLay()) return;
   pending = pending.filter(tile => tile.index !== index);
   cursor = { ...cursor, index };
   notice = '';
@@ -2110,10 +2138,10 @@ const input = setupInput({
   rack: $('rack'),
   frame: $('board-frame'),
   handlers: {
-    canDrag: from => (from === 'board' ? canAct() : !covered() && !isAi(viewer()) && game.phase === 'play'),
+    canDrag: from => (from === 'board' ? canLay() : !covered() && !isAi(viewer()) && game.phase === 'play'),
     // Any square without a tile from an earlier turn: an empty one, or one
     // with a tile laid this turn, which trades places with the one dropped.
-    canDrop: target => target.kind === 'rack' || (canAct() && !game.board[target.index]),
+    canDrop: target => target.kind === 'rack' || (canLay() && !game.board[target.index]),
     drop: (press, target) => {
       if (!target) return;
       if (target.kind === 'cell') {
@@ -2466,7 +2494,7 @@ document.addEventListener('keydown', event => {
   if (event.target.matches?.('input') || event.ctrlKey || event.metaKey || event.altKey) return;
   if (!game || $('table').hidden || dialogOpen() || !$('gameover').hidden) return;
   // With the typing cursor on the board, letters lay tiles.
-  if (cursor && canAct()) {
+  if (cursor && canLay()) {
     if (/^[a-z]$/i.test(event.key)) {
       event.preventDefault();
       typeLetter(event.key.toUpperCase(), event.shiftKey);

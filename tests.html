@@ -17,7 +17,7 @@
 import { TILES, VALUES, COUNTS, BLANK, RACK_SIZE, rackValue, newBag, shuffle } from './js/tiles.js';
 import { SIZE, CENTER, PREMIUMS, LETTER_MULT, WORD_MULT, row, col, at, squareName, playName, emptyBoard } from './js/board.js';
 import { buildDictionary, isWord, loadWords, loadCommon, WORD_LISTS, DEFAULT_LIST } from './js/dictionary.js';
-import { evaluatePlay, wordCells, BINGO } from './js/rules.js';
+import { evaluatePlay, wordCells, keepLaid, BINGO } from './js/rules.js';
 import { newGame, play, exchange, pass, arrange, canExchange, noteHint } from './js/game.js';
 import { generateMoves, placementsFor } from './js/moves.js';
 import { chooseMove, topHints, rankPlays, leaveValue, think, FULL_LEVELS } from './js/ai.js';
@@ -358,6 +358,19 @@ test('rules: wordCells stops at the edges of the board', () => {
   const letterAt = i => board[i]?.letter;
   equal(wordCells(letterAt, square('O2'), true), [square('O2')], 'no wrap from O2 to A3');
   equal(wordCells(letterAt, square('A2'), true), [square('A2'), square('B2')], 'no wrap from A2 back to O1');
+});
+
+test('rules: tiles tried out of turn keep their squares while those stay free', () => {
+  const take = tileSource();
+  const board = preset(emptyBoard(), take, 'CAT', 'G8', true);
+  const laid = lay(board, take, 'DOG', 'H9', false); // H9, H10, H11
+  const rack = laid.map(tile => tile.id);
+  equal(keepLaid(board, rack, laid), laid, 'nothing in the way');
+  board[square('H10')] = { id: take('E'), letter: 'E' };
+  equal(keepLaid(board, rack, laid).map(tile => squareName(tile.index)), ['H9', 'H11'], 'H10 taken by another play');
+  equal(keepLaid(board, rack.slice(1), laid).map(tile => squareName(tile.index)), ['H11'], 'a tile no longer on the rack');
+  equal(keepLaid(board, [], laid), [], 'another player\'s rack');
+  equal(keepLaid(board, rack, []), [], 'nothing laid');
 });
 
 // ---- Game ---------------------------------------------------------------
